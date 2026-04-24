@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Block Blast: Smitty Roulette</title>
+    <style>
+        body { background: #121212; color: white; font-family: 'Segoe UI', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; overflow: hidden; }
+        #game-container { position: relative; transition: transform 0.1s; }
+        canvas { border: 4px solid #444; border-radius: 12px; background: #1e1e1e; cursor: crosshair; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .stats { font-size: 32px; margin-bottom: 10px; font-weight: bold; color: #ffca28; text-shadow: 2px 2px #000; }
+        .controls { display: flex; gap: 15px; margin-top: 20px; }
+        button { padding: 12px 24px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; text-transform: uppercase; transition: transform 0.1s; }
+        #lopez-btn { background: #d32f2f; color: white; box-shadow: 0 5px #8c1c1c; }
+        #lopez-btn:active { transform: translateY(3px); box-shadow: 0 2px #8c1c1c; }
+        #reset-btn { background: #424242; color: white; box-shadow: 0 5px #212121; }
+        #game-over { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.95); padding: 40px; border-radius: 20px; text-align: center; display: none; z-index: 100; border: 3px solid #ffca28; }
+    </style>
+</head>
+<body>
+
+    <div class="stats">SCORE: <span id="score">0</span></div>
+    
+    <div id="game-container">
+        <canvas id="gameCanvas" width="400" height="600"></canvas>
+        <div id="game-over">
+            <h1 style="color: #ff5252; font-size: 40px;">END OF SHIFT</h1>
+            <button onclick="resetGame()" style="padding: 10px 20px; background:#ffca28; border:none; border-radius:5px; cursor:pointer; font-weight:bold;">New Shift</button>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="lopez-btn" onclick="triggerLopez()">Call Lopez (3 left)</button>
+        <button id="reset-btn" onclick="resetGame()">New Game</button>
+    </div>
+
+    <img id="lopez-source" src="lopez.png" style="display:none;">
+    <img id="smitty-source" src="smitty.png" style="display:none;">
+    <audio id="curse-audio" src="curse.mp3"></audio>
+    <img id="lopezharper-source" src="lopezharper.png" style="display:none;">
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const container = document.getElementById('game-container');
+const lopezImg = document.getElementById('lopez-source');
+const smittyImg = document.getElementById('smitty-source');
+const curseAudio = document.getElementById('curse-audio');
+const gameOverEl = document.getElementById('game-over');
+
+const GRID_SIZE = 8;
+const CELL_SIZE = 45;
+const OFFSET_X = 20;
+const OFFSET_Y = 20;
+
+let lopezUses = 3;
+let score, grid, hand, draggingPiece, mouseX, mouseY, lopezX, isLopezActive, currentDispatcher;
+
+const SHAPES = [[[0,0], [1,0], [0,1], [1,1]], [[0,0], [1,0], [2,0]], [[0,0], [0,1], [0,2]], [[0,0], [1,0], [2,0], [3,0]], [[0,0], [1,0], [1,1]], [[0,0]], [[0,0], [1,0], [2,0], [1,1]]];
+const COLORS = ['#2a2a2a', '#FF5252', '#69F0AE', '#448AFF', '#FFD740', '#E040FB', '#18FFFF', '#FFAB40'];
+
+function resetGame() {
+    grid = Array(GRID_SIZE).fill().map(() => Array(GRID_SIZE).fill(0));
+    score = 0; scoreEl.innerText = "0";
+    lopezUses = 3;
+    const btn = document.getElementById('lopez-btn');
+    btn.innerText = "Call Lopez (3 left)";
+    btn.style.background = "#d32f2f";
+    hand = []; isLopezActive = false; lopezX = -500;
+    gameOverEl.style.display = "none";
+    generateHand();
+}
+
+function generateHand() {
+    hand = [];
+    for(let i=0; i<3; i++) {
+        hand.push({
+            shape: SHAPES[Math.floor(Math.random() * SHAPES.length)],
+            color: Math.floor(Math.random() * 7) + 1,
+            x: 55 + (i * 120), y: 450, originalX: 55 + (i * 120), originalY: 450
+        });
+    }
+    checkGameOver();
+}
+
+function triggerLopez() {
+    if (isLopezActive || lopezUses <= 0) return;
+    
+    lopezUses--;
+    const btn = document.getElementById('lopez-btn');
+    btn.innerText = lopezUses > 0 ? `Call Lopez (${lopezUses} left)` : "Out of Backup";
+    if(lopezUses === 0) btn.style.background = "#555";
+
+    // --- THE NEW ROLLER ---
+    const roll = Math.random();
+    let isSmitty = false;
+    let isSuperDuo = false;
+
+    if (roll < 0.05) {
+        // 5% Chance for Lopez & Harper
+        isSuperDuo = true;
+        currentDispatcher = document.getElementById('lopezharper-source');
+    } else if (roll < 0.30) { 
+        // 25% Chance for Smitty (0.05 to 0.30)
+        isSmitty = true;
+        currentDispatcher = smittyImg;
+    } else {
+        // 70% Chance for Standard Lopez
+        currentDispatcher = lopezImg;
+    }
+
+    const speed = isSuperDuo ? 15 : (isSmitty ? 6 : 25);
+    
+    if (isSmitty) {
+        curseAudio.currentTime = 0;
+        curseAudio.play();
+    }
+
+    isLopezActive = true;
+    // For the Super Duo, let's have them slide in and stop or move differently? 
+    // We'll keep the slide for consistency, but trigger the 2x score.
+    lopezX = canvas.width + 100;
+    let actionTriggered = false;
+
+    const tackle = setInterval(() => {
+        lopezX -= speed; 
+        container.style.transform = `translate(${Math.random()*15 - 7.5}px, ${Math.random()*15 - 7.5}px)`;
+
+        if (lopezX < canvas.width - 50 && !actionTriggered) {
+            if (isSuperDuo) {
+                // SUPER DUO LOGIC: Clear + Double Score
+                grid = Array(GRID_SIZE).fill().map(() => Array(GRID_SIZE).fill(0));
+                score = score * 2;
+                // Add a little extra bonus for the clear itself
+                score += 2000; 
+            } else if (isSmitty) {
+                for(let i = 0; i < 12; i++) {
+                    let r = Math.floor(Math.random() * GRID_SIZE);
+                    let c = Math.floor(Math.random() * GRID_SIZE);
+                    grid[r][c] = Math.floor(Math.random() * 7) + 1;
+                }
+                score = Math.max(0, score - 200); 
+            } else {
+                const isBoardEmpty = grid.every(row => row.every(cell => cell === 0));
+                if (!isBoardEmpty) score += 1000;
+                grid = Array(GRID_SIZE).fill().map(() => Array(GRID_SIZE).fill(0));
+            }
+            
+            scoreEl.innerText = score;
+            actionTriggered = true; 
+        }
+
+        if (lopezX < -400) {
+            clearInterval(tackle);
+            isLopezActive = false;
+            container.style.transform = "translate(0,0)";
+            checkGameOver();
+        }
+    }, 16);
+}
+
+function checkGameOver() {
+    if (isLopezActive) return;
+    let canMove = false;
+    hand.forEach(p => {
+        for (let r=0; r<GRID_SIZE; r++) {
+            for (let c=0; c<GRID_SIZE; c++) { if (canFit(p, r, c)) canMove = true; }
+        }
+    });
+    if (!canMove && hand.length > 0) gameOverEl.style.display = "block";
+}
+
+function canFit(p, row, col) {
+    for (let cell of p.shape) {
+        let nr = row + cell[1], nc = col + cell[0];
+        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE || grid[nr][nc] !== 0) return false;
+    }
+    return true;
+}
+
+function draw() {
+    ctx.clearRect(0,0, canvas.width, canvas.height);
+    for(let r=0; r<GRID_SIZE; r++) {
+        for(let c=0; c<GRID_SIZE; c++) {
+            ctx.fillStyle = COLORS[grid[r][c]];
+            ctx.fillRect(OFFSET_X + c*CELL_SIZE, OFFSET_Y + r*CELL_SIZE, CELL_SIZE-3, CELL_SIZE-3);
+        }
+    }
+    hand.forEach(p => {
+        if (p === draggingPiece) return;
+        ctx.fillStyle = COLORS[p.color];
+        p.shape.forEach(cell => ctx.fillRect(p.x + cell[0]*22, p.y + cell[1]*22, 20, 20));
+    });
+    if (draggingPiece) {
+        ctx.fillStyle = COLORS[draggingPiece.color];
+        draggingPiece.shape.forEach(c => ctx.fillRect(mouseX + c[0]*CELL_SIZE - 22, mouseY + c[1]*CELL_SIZE - 22, CELL_SIZE-3, CELL_SIZE-3));
+    }
+    if (isLopezActive) {
+        ctx.drawImage(currentDispatcher, lopezX, 100, 250, 250);
+    }
+    requestAnimationFrame(draw);
+}
+
+function checkLines() {
+    let rs = [], cs = [];
+    for(let r=0; r<GRID_SIZE; r++) if (grid[r].every(v => v !== 0)) rs.push(r);
+    for(let c=0; c<GRID_SIZE; c++) {
+        let f = true;
+        for(let r=0; r<GRID_SIZE; r++) if(grid[r][c] === 0) f = false;
+        if (f) cs.push(c);
+    }
+    rs.forEach(r => grid[r].fill(0));
+    cs.forEach(c => { for(let r=0; r<GRID_SIZE; r++) grid[r][c] = 0; });
+    if (rs.length > 0 || cs.length > 0) {
+        score += (rs.length + cs.length) * 100;
+        scoreEl.innerText = score;
+    }
+}
+
+canvas.onmousedown = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    hand.forEach((p, i) => {
+        if (x > p.x && x < p.x + 80 && y > p.y && y < p.y + 80) { draggingPiece = p; hand.splice(i, 1); }
+    });
+};
+
+window.onmousemove = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = e.clientX - rect.left; mouseY = e.clientY - rect.top;
+};
+
+window.onmouseup = () => {
+    if (!draggingPiece) return;
+    const gX = Math.round((mouseX - OFFSET_X - 22) / CELL_SIZE);
+    const gY = Math.round((mouseY - OFFSET_Y - 22) / CELL_SIZE);
+    if (canFit(draggingPiece, gY, gX)) {
+        draggingPiece.shape.forEach(c => grid[gY + c[1]][gX + c[0]] = draggingPiece.color);
+        checkLines();
+        if (hand.length === 0) generateHand();
+        else checkGameOver();
+    } else {
+        hand.push(draggingPiece);
+    }
+    draggingPiece = null;
+};
+
+resetGame();
+draw();
+</script>
+</body>
+</html>
